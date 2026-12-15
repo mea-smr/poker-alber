@@ -883,6 +883,20 @@
         setRoomData(null);
       };
 
+      const rebuyChips = async (amount = 1000) => {
+        if (!myPlayer || mySeatIdx === -1) return;
+        const bankSnap = await db.ref(`users/${user.uid}/balance`).once('value');
+        const bankBalance = bankSnap.val() || 0;
+        if (bankBalance < amount) {
+          alert('No tienes suficientes fichas en el banco. Usa el botón "+2.000 Bonus" en el lobby.');
+          return;
+        }
+        await db.ref(`users/${user.uid}/balance`).set(bankBalance - amount);
+        await db.ref(`rooms/${roomCode}/seats/${mySeatIdx}/chips`).set((myPlayer.chips || 0) + amount);
+        const newChat = [...(roomData.chat || []), { sender: 'Sistema', text: `${profile.username} recargó ${amount} fichas.`, time: Date.now() }];
+        await db.ref(`rooms/${roomCode}/chat`).set(newChat.slice(-25));
+      };
+
       const sendChat = async (e) => {
         e.preventDefault();
         if (!chatInput.trim()) return;
@@ -970,10 +984,22 @@
                     {(roomData.stage === 'waiting' || roomData.stage === 'showdown') && (
                       <div className="mt-2.5">
                         {playersWithChips.length < 2 ? (
-                          <div className="px-4 py-2 rounded-xl bg-slate-950/90 text-slate-200 text-xs sm:text-sm border border-amber-400/40 shadow-lg">
-                            {seatIndices.length < 2
-                              ? <>Solo estás tú en la mesa. Pasa el código <strong className="text-amber-300">{roomCode}</strong> a un amigo para jugar.</>
-                              : <>Tu rival se quedó sin fichas (0 🪙). Debe salir y volver a entrar con fichas para seguir.</>}
+                          <div className="px-4 py-2.5 rounded-xl bg-slate-950/95 text-slate-200 text-xs sm:text-sm border border-amber-400/40 shadow-lg flex flex-col items-center gap-2">
+                            {seatIndices.length < 2 ? (
+                              <span>Solo estás tú en la mesa. Pasa el código <strong className="text-amber-300">{roomCode}</strong> a un amigo para jugar.</span>
+                            ) : myPlayer && myPlayer.chips <= 0 ? (
+                              <>
+                                <span>Te has quedado sin fichas (0 🪙).</span>
+                                <button
+                                  onClick={() => rebuyChips(1000)}
+                                  className="px-4 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold text-xs transition cursor-pointer"
+                                >
+                                  Recargar 1.000 fichas del banco
+                                </button>
+                              </>
+                            ) : (
+                              <span>Tu rival se quedó sin fichas (0 🪙). Esperando a que recargue o entre otro jugador...</span>
+                            )}
                           </div>
                         ) : (
                           <button
