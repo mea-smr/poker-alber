@@ -1,0 +1,1149 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Royal Hold'em Club — Póker Online</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@700;900&family=Inter:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', sans-serif; background-color: #090d16; color: #f8fafc; margin: 0; overflow-x: hidden; }
+    .font-casino { font-family: 'Cinzel', serif; }
+    .felt-bg {
+      background: radial-gradient(ellipse at center, #14532d 0%, #064e3b 55%, #022c22 100%);
+      box-shadow: inset 0 0 60px rgba(0,0,0,0.85), 0 20px 50px rgba(0,0,0,0.9);
+    }
+    .wood-rail {
+      background: linear-gradient(145deg, #451a03, #78350f, #270e02);
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.9), inset 0 2px 4px rgba(255,255,255,0.15);
+    }
+    .card-shadow { box-shadow: 0 8px 18px rgba(0,0,0,0.55); }
+    @keyframes popIn { 0% { transform: scale(0.8); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+    .animate-pop { animation: popIn 0.25s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    // Configuración conectada a tu proyecto poker-alber
+    const firebaseConfig = {
+      apiKey: "AIzaSyDsOYtQnU4ikBMN-ZJCiyVzMweiHBY8rBc",
+      authDomain: "poker-alber.firebaseapp.com",
+      databaseURL: "https://poker-alber-default-rtdb.europe-west1.firebasedatabase.app",
+      projectId: "poker-alber",
+      storageBucket: "poker-alber.firebasestorage.app",
+      messagingSenderId: "923514711986",
+      appId: "1:923514711986:web:dc274230fc842bf8e97eab",
+      measurementId: "G-LCTD14QNZZ"
+    };
+
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
+    const auth = firebase.auth();
+    const db = firebase.database();
+
+    const { useState, useEffect } = React;
+
+    // --- UTILIDADES DE BARAJA Y EVALUADOR DE MANOS ---
+    const SUITS = ['♠', '♥', '♦', '♣'];
+    const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+    const RANK_LABELS = { 11: 'J', 12: 'Q', 13: 'K', 14: 'A' };
+    const AVATARS = ['😎', '🦊', '🐯', '🤠', '🎩', '👑', '🦈', '🦁', '🐼', '🤖', '🎲', '🔥'];
+
+    function createDeck() {
+      const deck = [];
+      for (const suit of SUITS) {
+        for (const rank of RANKS) {
+          deck.push({ suit, rank, code: `${RANK_LABELS[rank] || rank}${suit}` });
+        }
+      }
+      for (let i = deck.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [deck[i], deck[j]] = [deck[j], deck[i]];
+      }
+      return deck;
+    }
+
+    function getCombinations(arr, k) {
+      if (k === 0) return [[]];
+      if (arr.length === 0) return [];
+      const [first, ...rest] = arr;
+      const withFirst = getCombinations(rest, k - 1).map(c => [first, ...c]);
+      const withoutFirst = getCombinations(rest, k);
+      return [...withFirst, ...withoutFirst];
+    }
+
+    function evaluate5(cards) {
+      const sorted = [...cards].sort((a, b) => b.rank - a.rank);
+      const ranks = sorted.map(c => c.rank);
+      const suits = sorted.map(c => c.suit);
+      const isFlush = suits.every(s => s === suits[0]);
+
+      let isStraight = false;
+      let straightHigh = ranks[0];
+      const uniqueRanks = [...new Set(ranks)];
+      if (uniqueRanks.length === 5) {
+        if (ranks[0] - ranks[4] === 4) {
+          isStraight = true;
+        } else if (JSON.stringify(ranks) === JSON.stringify([14, 5, 4, 3, 2])) {
+          isStraight = true;
+          straightHigh = 5;
+        }
+      }
+
+      const counts = {};
+      ranks.forEach(r => counts[r] = (counts[r] || 0) + 1);
+      const groups = Object.entries(counts)
+        .map(([r, count]) => ({ rank: Number(r), count }))
+        .sort((a, b) => b.count - a.count || b.rank - a.rank);
+
+      if (isStraight && isFlush) {
+        return { score: 8e10 + straightHigh, name: straightHigh === 14 ? 'Escalera Real' : 'Escalera de Color' };
+      }
+      if (groups[0].count === 4) {
+        return { score: 7e10 + groups[0].rank * 100 + groups[1].rank, name: 'Póker' };
+      }
+      if (groups[0].count === 3 && groups[1].count === 2) {
+        return { score: 6e10 + groups[0].rank * 100 + groups[1].rank, name: 'Full House' };
+      }
+      if (isFlush) {
+        const val = ranks.reduce((acc, r, i) => acc + r * Math.pow(15, 4 - i), 0);
+        return { score: 5e10 + val, name: 'Color' };
+      }
+      if (isStraight) {
+        return { score: 4e10 + straightHigh, name: 'Escalera' };
+      }
+      if (groups[0].count === 3) {
+        return { score: 3e10 + groups[0].rank * 1000 + groups[1].rank * 20 + groups[2].rank, name: 'Trío' };
+      }
+      if (groups[0].count === 2 && groups[1].count === 2) {
+        return { score: 2e10 + groups[0].rank * 1000 + groups[1].rank * 20 + groups[2].rank, name: 'Doble Pareja' };
+      }
+      if (groups[0].count === 2) {
+        return { score: 1e10 + groups[0].rank * 10000 + groups[1].rank * 300 + groups[2].rank * 20 + groups[3].rank, name: 'Pareja' };
+      }
+      const highVal = ranks.reduce((acc, r, i) => acc + r * Math.pow(15, 4 - i), 0);
+      return { score: highVal, name: `Carta Alta (${RANK_LABELS[ranks[0]] || ranks[0]})` };
+    }
+
+    function evaluateBestHand(cards) {
+      if (!cards || cards.length < 5) return { score: 0, name: '' };
+      const combos = getCombinations(cards, 5);
+      let best = { score: -1, name: '' };
+      for (const combo of combos) {
+        const res = evaluate5(combo);
+        if (res.score > best.score) best = res;
+      }
+      return best;
+    }
+
+    // --- COMPONENTE VISUAL DE CARTA ---
+    function PlayingCard({ card, hidden = false, small = false }) {
+      const sizeClasses = small ? 'w-10 h-14 text-xs' : 'w-14 h-20 sm:w-16 sm:h-24 text-sm sm:text-base';
+      if (hidden || !card) {
+        return (
+          <div className={`${sizeClasses} rounded-lg border-2 border-amber-300/60 bg-gradient-to-br from-red-900 via-red-800 to-slate-900 card-shadow flex items-center justify-center select-none`}>
+            <div className="w-4/5 h-4/5 border border-amber-400/30 rounded flex items-center justify-center text-amber-300/50 font-casino font-bold">
+              ♠
+            </div>
+          </div>
+        );
+      }
+      const isRed = card.suit === '♥' || card.suit === '♦';
+      const label = RANK_LABELS[card.rank] || card.rank;
+      return (
+        <div className={`${sizeClasses} rounded-lg bg-white border border-slate-300 card-shadow flex flex-col justify-between p-1.5 select-none animate-pop ${isRed ? 'text-red-600' : 'text-slate-900'}`}>
+          <div className="font-extrabold leading-none flex flex-col items-center w-4">
+            <span>{label}</span>
+            <span className="text-xs">{card.suit}</span>
+          </div>
+          <div className="text-center text-xl sm:text-2xl leading-none my-auto">{card.suit}</div>
+          <div className="font-extrabold leading-none flex flex-col items-center w-4 self-end rotate-180">
+            <span>{label}</span>
+            <span className="text-xs">{card.suit}</span>
+          </div>
+        </div>
+      );
+    }
+
+    // --- APLICACIÓN PRINCIPAL ---
+    function App() {
+      const [user, setUser] = useState(null);
+      const [profile, setProfile] = useState(null);
+      const [authLoading, setAuthLoading] = useState(true);
+
+      // Formulario Login / Registro
+      const [isRegister, setIsRegister] = useState(false);
+      const [usernameInput, setUsernameInput] = useState('');
+      const [passwordInput, setPasswordInput] = useState('');
+      const [avatarInput, setAvatarInput] = useState('😎');
+      const [authError, setAuthError] = useState('');
+      const [submittingAuth, setSubmittingAuth] = useState(false);
+
+      // Lobby & Mesa
+      const [roomCode, setRoomCode] = useState(null);
+      const [roomData, setRoomData] = useState(null);
+      const [joinCodeInput, setJoinCodeInput] = useState('');
+      const [buyInAmount, setBuyInAmount] = useState(1000);
+      const [smallBlindAmount, setSmallBlindAmount] = useState(10);
+      const [lobbyError, setLobbyError] = useState('');
+
+      // Controles de apuesta y chat
+      const [raiseValue, setRaiseValue] = useState(40);
+      const [chatInput, setChatInput] = useState('');
+      const [copied, setCopied] = useState(false);
+
+      useEffect(() => {
+        const unsubAuth = auth.onAuthStateChanged(async (firebaseUser) => {
+          setUser(firebaseUser);
+          if (firebaseUser) {
+            const userRef = db.ref(`users/${firebaseUser.uid}`);
+            userRef.on('value', (snap) => {
+              const val = snap.val();
+              if (val) setProfile(val);
+            });
+          } else {
+            setProfile(null);
+            setRoomCode(null);
+            setRoomData(null);
+          }
+          setAuthLoading(false);
+        });
+        return () => unsubAuth();
+      }, []);
+
+      useEffect(() => {
+        if (!roomCode) return;
+        const roomRef = db.ref(`rooms/${roomCode}`);
+        const listener = roomRef.on('value', (snap) => {
+          const data = snap.val();
+          if (!data) {
+            setRoomCode(null);
+            setRoomData(null);
+            return;
+          }
+          setRoomData(data);
+        });
+        return () => roomRef.off('value', listener);
+      }, [roomCode]);
+
+      useEffect(() => {
+        if (!roomData) return;
+        const minRaise = (roomData.currentBet || 0) + (roomData.bigBlind || 20);
+        setRaiseValue(minRaise);
+      }, [roomData?.currentBet, roomData?.turnSeat]);
+
+      if (authLoading) {
+        return (
+          <div className="min-h-screen flex items-center justify-center bg-slate-950 text-amber-400 font-casino text-xl">
+            Cargando club...
+          </div>
+        );
+      }
+
+      // --- ACCIONES DE AUTENTICACIÓN ---
+      const handleAuthSubmit = async (e) => {
+        e.preventDefault();
+        setAuthError('');
+        const cleanName = usernameInput.trim();
+        if (cleanName.length < 3) {
+          setAuthError('El nombre de usuario debe tener al menos 3 caracteres.');
+          return;
+        }
+        if (passwordInput.length < 6) {
+          setAuthError('La contraseña debe tener al menos 6 caracteres.');
+          return;
+        }
+        const slug = cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'player';
+        const pseudoEmail = `${slug}@royalpoker.club`;
+
+        setSubmittingAuth(true);
+        try {
+          if (isRegister) {
+            const cred = await auth.createUserWithEmailAndPassword(pseudoEmail, passwordInput);
+            await db.ref(`users/${cred.user.uid}`).set({
+              username: cleanName,
+              avatar: avatarInput,
+              balance: 5000,
+              createdAt: Date.now(),
+              lastBonus: Date.now()
+            });
+          } else {
+            await auth.signInWithEmailAndPassword(pseudoEmail, passwordInput);
+          }
+        } catch (err) {
+          if (err.code === 'auth/email-already-in-use') {
+            setAuthError('Ese nombre de usuario ya existe. Prueba otro o inicia sesión.');
+          } else if (err.code === 'auth/invalid-credential' || err.code === 'auth/user-not-found' || err.code === 'auth/wrong-password') {
+            setAuthError('Usuario o contraseña incorrectos.');
+          } else if (err.code === 'auth/unauthorized-domain') {
+            setAuthError('Dominio no autorizado en Firebase. Añade tu dominio de GitHub Pages en Authentication -> Settings -> Dominios autorizados.');
+          } else {
+            setAuthError(err.message);
+          }
+        } finally {
+          setSubmittingAuth(false);
+        }
+      };
+
+      const handleClaimBonus = async () => {
+        if (!user || !profile) return;
+        const oneDay = 24 * 60 * 60 * 1000;
+        if (profile.balance >= 500 && Date.now() - (profile.lastBonus || 0) < oneDay) {
+          setLobbyError('Solo puedes pedir el bonus si tienes menos de 500 fichas o cada 24 horas.');
+          return;
+        }
+        await db.ref(`users/${user.uid}`).update({
+          balance: (profile.balance || 0) + 2000,
+          lastBonus: Date.now()
+        });
+        setLobbyError('');
+      };
+
+      // --- PANTALLA DE LOGIN / REGISTRO ---
+      if (!user || !profile) {
+        return (
+          <div className="min-h-screen flex items-center justify-center p-4 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-emerald-950 via-slate-950 to-black">
+            <div className="max-w-md w-full bg-slate-900/90 backdrop-blur border border-amber-500/30 rounded-3xl p-8 shadow-2xl">
+              <div className="text-center mb-6">
+                <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-3xl mb-3">
+                  ♠️
+                </div>
+                <h1 className="text-3xl font-casino font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-amber-400 to-amber-200">
+                  ROYAL HOLD'EM
+                </h1>
+                <p className="text-slate-400 text-sm mt-1">
+                  {isRegister ? 'Crea tu cuenta y recibe 5.000 fichas gratis' : 'Inicia sesión para conservar tus fichas'}
+                </p>
+              </div>
+
+              <form onSubmit={handleAuthSubmit} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    Nombre de Usuario
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={usernameInput}
+                    onChange={(e) => setUsernameInput(e.target.value)}
+                    placeholder="Ej: Alber"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-400 focus:outline-none text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                    Contraseña
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    value={passwordInput}
+                    onChange={(e) => setPasswordInput(e.target.value)}
+                    placeholder="Mínimo 6 caracteres"
+                    className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-400 focus:outline-none text-white"
+                  />
+                </div>
+
+                {isRegister && (
+                  <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                      Elige tu Avatar
+                    </label>
+                    <div className="grid grid-cols-6 gap-2">
+                      {AVATARS.map((av) => (
+                        <button
+                          type="button"
+                          key={av}
+                          onClick={() => setAvatarInput(av)}
+                          className={`text-2xl py-2 rounded-xl border transition ${
+                            avatarInput === av
+                              ? 'bg-amber-500/20 border-amber-400 scale-105'
+                              : 'bg-slate-950 border-slate-800 hover:border-slate-600'
+                          }`}
+                        >
+                          {av}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {authError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/40 text-red-300 text-xs">
+                    {authError}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submittingAuth}
+                  className="w-full py-3.5 rounded-xl font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 transition shadow-lg shadow-amber-500/20 disabled:opacity-50"
+                >
+                  {submittingAuth ? 'Conectando...' : isRegister ? 'Crear Cuenta (+5.000 🪙)' : 'Entrar al Club'}
+                </button>
+              </form>
+
+              <div className="mt-6 text-center">
+                <button
+                  onClick={() => { setIsRegister(!isRegister); setAuthError(''); }}
+                  className="text-sm text-amber-400 hover:underline"
+                >
+                  {isRegister ? '¿Ya tienes cuenta? Inicia sesión' : '¿Primera vez? Regístrate gratis'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // --- LÓGICA DEL LOBBY: CREAR Y UNIRSE A SALAS ---
+      const createRoom = async () => {
+        setLobbyError('');
+        if (profile.balance < buyInAmount) {
+          setLobbyError('No tienes suficientes fichas en tu cuenta para esa entrada.');
+          return;
+        }
+        const code = Math.random().toString(36).substring(2, 7).toUpperCase();
+        await db.ref(`users/${user.uid}/balance`).set(profile.balance - buyInAmount);
+
+        const initialRoom = {
+          code,
+          hostId: user.uid,
+          stage: 'waiting',
+          pot: 0,
+          currentBet: 0,
+          smallBlind: smallBlindAmount,
+          bigBlind: smallBlindAmount * 2,
+          dealerSeat: 0,
+          turnSeat: -1,
+          communityCards: [],
+          deck: [],
+          winnerText: '',
+          seats: {
+            0: {
+              uid: user.uid,
+              name: profile.username,
+              avatar: profile.avatar,
+              chips: buyInAmount,
+              bet: 0,
+              folded: false,
+              allIn: false,
+              acted: false,
+              cards: []
+            }
+          },
+          chat: [
+            { sender: 'Sistema', text: `${profile.username} creó la mesa (${code}).`, time: Date.now() }
+          ]
+        };
+
+        await db.ref(`rooms/${code}`).set(initialRoom);
+        setRoomCode(code);
+      };
+
+      const joinRoom = async () => {
+        setLobbyError('');
+        const code = joinCodeInput.trim().toUpperCase();
+        if (!code) {
+          setLobbyError('Introduce el código de la sala.');
+          return;
+        }
+        if (profile.balance < buyInAmount) {
+          setLobbyError('No tienes suficientes fichas para entrar con esa cantidad.');
+          return;
+        }
+
+        const snap = await db.ref(`rooms/${code}`).once('value');
+        const room = snap.val();
+        if (!room) {
+          setLobbyError('No existe ninguna mesa con ese código.');
+          return;
+        }
+
+        const seats = room.seats || {};
+        const existingSeat = Object.entries(seats).find(([_, p]) => p && p.uid === user.uid);
+        if (existingSeat) {
+          setRoomCode(code);
+          return;
+        }
+
+        let freeSeat = -1;
+        for (let i = 0; i < 6; i++) {
+          if (!seats[i]) {
+            freeSeat = i;
+            break;
+          }
+        }
+        if (freeSeat === -1) {
+          setLobbyError('La mesa está llena (máximo 6 jugadores).');
+          return;
+        }
+
+        await db.ref(`users/${user.uid}/balance`).set(profile.balance - buyInAmount);
+        await db.ref(`rooms/${code}/seats/${freeSeat}`).set({
+          uid: user.uid,
+          name: profile.username,
+          avatar: profile.avatar,
+          chips: buyInAmount,
+          bet: 0,
+          folded: room.stage !== 'waiting',
+          allIn: false,
+          acted: true,
+          cards: []
+        });
+
+        const newChat = [...(room.chat || []), { sender: 'Sistema', text: `${profile.username} se unió a la mesa.`, time: Date.now() }];
+        await db.ref(`rooms/${code}/chat`).set(newChat.slice(-25));
+        setRoomCode(code);
+      };
+
+      // --- PANTALLA DE LOBBY ---
+      if (!roomCode || !roomData) {
+        return (
+          <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-slate-900 via-slate-950 to-black p-4 sm:p-8">
+            <div className="max-w-4xl mx-auto">
+              <div className="flex flex-wrap items-center justify-between gap-4 bg-slate-900/90 border border-slate-800 rounded-2xl p-4 sm:p-5 mb-8">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center text-2xl">
+                    {profile.avatar}
+                  </div>
+                  <div>
+                    <div className="font-bold text-lg text-white">{profile.username}</div>
+                    <div className="flex items-center gap-2 text-amber-400 font-bold text-sm">
+                      <span>🪙 {profile.balance.toLocaleString()} fichas en banco</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleClaimBonus}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-semibold hover:bg-emerald-500/25 transition"
+                  >
+                    +2.000 Bonus
+                  </button>
+                  <button
+                    onClick={() => auth.signOut()}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700 transition"
+                  >
+                    Cerrar sesión
+                  </button>
+                </div>
+              </div>
+
+              {lobbyError && (
+                <div className="mb-6 p-4 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-sm">
+                  {lobbyError}
+                </div>
+              )}
+
+              <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 mb-6">
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+                  1. Elige con cuántas fichas entrar a la mesa (se descuentan de tu banco y al salir vuelven con tus ganancias)
+                </label>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  {[500, 1000, 2500, 5000].map((amt) => (
+                    <button
+                      key={amt}
+                      onClick={() => setBuyInAmount(amt)}
+                      className={`py-3 rounded-xl font-bold border transition ${
+                        buyInAmount === amt
+                          ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600'
+                      }`}
+                    >
+                      🪙 {amt.toLocaleString()}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid md:grid-cols-2 gap-6">
+                <div className="bg-slate-900/80 border border-amber-500/30 rounded-2xl p-6 flex flex-col justify-between">
+                  <div>
+                    <h2 className="text-xl font-casino font-bold text-amber-400 mb-2">Crear Mesa Privada</h2>
+                    <p className="text-slate-400 text-sm mb-5">
+                      Crea una sala y comparte el código de 5 letras con tus amigos para que se sienten.
+                    </p>
+                    <label className="block text-xs font-semibold text-slate-400 mb-2">Ciegas (Pequeña / Grande)</label>
+                    <div className="grid grid-cols-3 gap-2 mb-6">
+                      {[10, 25, 50].map((sb) => (
+                        <button
+                          key={sb}
+                          onClick={() => setSmallBlindAmount(sb)}
+                          className={`py-2 rounded-lg text-sm font-semibold border ${
+                            smallBlindAmount === sb
+                              ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {sb} / {sb * 2}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    onClick={createRoom}
+                    className="w-full py-3.5 rounded-xl font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-amber-500 hover:from-amber-300 hover:to-amber-400 transition shadow-lg"
+                  >
+                    Crear Mesa y Sentarme
+                  </button>
+                </div>
+
+                <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-6 flex flex-col justify-between">
+                  <div>
+                    <h2 className="text-xl font-casino font-bold text-emerald-400 mb-2">Unirse a un Amigo</h2>
+                    <p className="text-slate-400 text-sm mb-5">
+                      Escribe el código de la sala que te haya pasado el anfitrión.
+                    </p>
+                    <label className="block text-xs font-semibold text-slate-400 mb-2">Código de Sala</label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={joinCodeInput}
+                      onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
+                      placeholder="EJ: A7K9P"
+                      className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-center text-xl font-mono tracking-widest uppercase text-white mb-6"
+                    />
+                  </div>
+                  <button
+                    onClick={joinRoom}
+                    className="w-full py-3.5 rounded-xl font-bold text-slate-950 bg-gradient-to-r from-emerald-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 transition shadow-lg"
+                  >
+                    Entrar a la Mesa
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      // =========================================================================
+      // MOTOR DE JUEGO MULTIJUGADOR EN TIEMPO REAL
+      // =========================================================================
+      const seatsObj = roomData.seats || {};
+      const seatIndices = Object.keys(seatsObj).map(Number).sort((a, b) => a - b);
+      const mySeatEntry = Object.entries(seatsObj).find(([_, p]) => p && p.uid === user.uid);
+      const mySeatIdx = mySeatEntry ? Number(mySeatEntry[0]) : -1;
+      const myPlayer = mySeatIdx !== -1 ? seatsObj[mySeatIdx] : null;
+      const isMyTurn = roomData.turnSeat === mySeatIdx && myPlayer && !myPlayer.folded && !myPlayer.allIn;
+
+      const getNextActiveSeat = (fromSeat, seatsMap) => {
+        const keys = Object.keys(seatsMap).map(Number).sort((a, b) => a - b);
+        if (keys.length === 0) return -1;
+        const startIdx = keys.indexOf(fromSeat);
+        for (let i = 1; i <= keys.length; i++) {
+          const s = keys[(startIdx + i) % keys.length];
+          const p = seatsMap[s];
+          if (p && !p.folded && !p.allIn && p.chips > 0) return s;
+        }
+        return -1;
+      };
+
+      const startNewHand = async () => {
+        const activeSeats = seatIndices.filter(s => seatsObj[s] && seatsObj[s].chips > 0);
+        if (activeSeats.length < 2) return;
+
+        const deck = createDeck();
+        const nextDealerIdx = activeSeats[(activeSeats.indexOf(roomData.dealerSeat) + 1) % activeSeats.length];
+        const sbSeat = activeSeats.length === 2
+          ? nextDealerIdx
+          : activeSeats[(activeSeats.indexOf(nextDealerIdx) + 1) % activeSeats.length];
+        const bbSeat = activeSeats[(activeSeats.indexOf(sbSeat) + 1) % activeSeats.length];
+
+        const updatedSeats = {};
+        for (const s of seatIndices) {
+          const p = seatsObj[s];
+          if (!p) continue;
+          if (p.chips <= 0) {
+            updatedSeats[s] = { ...p, folded: true, cards: [], bet: 0, acted: true };
+            continue;
+          }
+          const c1 = deck.pop();
+          const c2 = deck.pop();
+          updatedSeats[s] = {
+            ...p,
+            cards: [c1, c2],
+            bet: 0,
+            folded: false,
+            allIn: false,
+            acted: false
+          };
+        }
+
+        const sbVal = Math.min(roomData.smallBlind, updatedSeats[sbSeat].chips);
+        updatedSeats[sbSeat].chips -= sbVal;
+        updatedSeats[sbSeat].bet = sbVal;
+        if (updatedSeats[sbSeat].chips === 0) updatedSeats[sbSeat].allIn = true;
+
+        const bbVal = Math.min(roomData.bigBlind, updatedSeats[bbSeat].chips);
+        updatedSeats[bbSeat].chips -= bbVal;
+        updatedSeats[bbSeat].bet = bbVal;
+        if (updatedSeats[bbSeat].chips === 0) updatedSeats[bbSeat].allIn = true;
+
+        const firstTurn = getNextActiveSeat(bbSeat, updatedSeats);
+
+        await db.ref(`rooms/${roomCode}`).update({
+          stage: 'preflop',
+          pot: sbVal + bbVal,
+          currentBet: bbVal,
+          dealerSeat: nextDealerIdx,
+          turnSeat: firstTurn,
+          communityCards: [],
+          deck,
+          winnerText: '',
+          seats: updatedSeats
+        });
+      };
+
+      const advanceStageOrTurn = async (updatedSeats, newPot, newCurrentBet) => {
+        const remaining = Object.entries(updatedSeats).filter(([_, p]) => p && !p.folded);
+
+        if (remaining.length === 1) {
+          const [winSeat, winPlayer] = remaining[0];
+          updatedSeats[winSeat].chips += newPot;
+          await db.ref(`rooms/${roomCode}`).update({
+            stage: 'showdown',
+            pot: 0,
+            currentBet: 0,
+            turnSeat: -1,
+            winnerText: `🏆 ${winPlayer.name} gana ${newPot} fichas (todos se retiraron)`,
+            seats: updatedSeats
+          });
+          return;
+        }
+
+        const canAct = remaining.filter(([_, p]) => !p.allIn && p.chips > 0);
+        const allMatched = canAct.every(([_, p]) => p.acted && p.bet === newCurrentBet);
+
+        if (!allMatched && canAct.length > 0) {
+          const nextTurn = getNextActiveSeat(mySeatIdx, updatedSeats);
+          await db.ref(`rooms/${roomCode}`).update({
+            pot: newPot,
+            currentBet: newCurrentBet,
+            turnSeat: nextTurn,
+            seats: updatedSeats
+          });
+          return;
+        }
+
+        const deck = [...(roomData.deck || [])];
+        let community = [...(roomData.communityCards || [])];
+        let nextStage = roomData.stage;
+
+        for (const s of Object.keys(updatedSeats)) {
+          if (updatedSeats[s]) {
+            updatedSeats[s].bet = 0;
+            updatedSeats[s].acted = false;
+          }
+        }
+
+        const dealNextStreet = (currentStage) => {
+          if (currentStage === 'preflop') {
+            community.push(deck.pop(), deck.pop(), deck.pop());
+            return 'flop';
+          }
+          if (currentStage === 'flop') {
+            community.push(deck.pop());
+            return 'turn';
+          }
+          if (currentStage === 'turn') {
+            community.push(deck.pop());
+            return 'river';
+          }
+          return 'showdown';
+        };
+
+        if (canAct.length <= 1) {
+          while (nextStage !== 'showdown') {
+            nextStage = dealNextStreet(nextStage);
+          }
+        } else {
+          nextStage = dealNextStreet(roomData.stage);
+        }
+
+        if (nextStage === 'showdown') {
+          let bestScore = -1;
+          let winners = [];
+          let bestHandName = '';
+
+          for (const [s, p] of remaining) {
+            const evalRes = evaluateBestHand([...(p.cards || []), ...community]);
+            if (evalRes.score > bestScore) {
+              bestScore = evalRes.score;
+              winners = [Number(s)];
+              bestHandName = evalRes.name;
+            } else if (evalRes.score === bestScore) {
+              winners.push(Number(s));
+            }
+          }
+
+          const share = Math.floor(newPot / winners.length);
+          winners.forEach(wSeat => {
+            updatedSeats[wSeat].chips += share;
+          });
+          const winnerNames = winners.map(w => updatedSeats[w].name).join(' y ');
+
+          await db.ref(`rooms/${roomCode}`).update({
+            stage: 'showdown',
+            pot: 0,
+            currentBet: 0,
+            turnSeat: -1,
+            communityCards: community,
+            deck,
+            winnerText: `🏆 ${winnerNames} gana ${newPot} fichas con ${bestHandName}`,
+            seats: updatedSeats
+          });
+        } else {
+          const firstAfterDealer = getNextActiveSeat(roomData.dealerSeat, updatedSeats);
+          await db.ref(`rooms/${roomCode}`).update({
+            stage: nextStage,
+            pot: newPot,
+            currentBet: 0,
+            turnSeat: firstAfterDealer,
+            communityCards: community,
+            deck,
+            seats: updatedSeats
+          });
+        }
+      };
+
+      const handleAction = async (type, amount = 0) => {
+        if (!isMyTurn) return;
+        const updatedSeats = JSON.parse(JSON.stringify(seatsObj));
+        const me = updatedSeats[mySeatIdx];
+        let newPot = roomData.pot || 0;
+        let newCurrentBet = roomData.currentBet || 0;
+
+        if (type === 'fold') {
+          me.folded = true;
+          me.acted = true;
+        } else if (type === 'check') {
+          me.acted = true;
+        } else if (type === 'call') {
+          const toCall = Math.min(newCurrentBet - me.bet, me.chips);
+          me.chips -= toCall;
+          me.bet += toCall;
+          newPot += toCall;
+          me.acted = true;
+          if (me.chips === 0) me.allIn = true;
+        } else if (type === 'raise') {
+          const totalTarget = Math.min(amount, me.chips + me.bet);
+          const added = totalTarget - me.bet;
+          me.chips -= added;
+          me.bet = totalTarget;
+          newPot += added;
+          newCurrentBet = totalTarget;
+          me.acted = true;
+          if (me.chips === 0) me.allIn = true;
+          for (const s of Object.keys(updatedSeats)) {
+            if (Number(s) !== mySeatIdx && updatedSeats[s] && !updatedSeats[s].folded && !updatedSeats[s].allIn) {
+              updatedSeats[s].acted = false;
+            }
+          }
+        }
+
+        await advanceStageOrTurn(updatedSeats, newPot, newCurrentBet);
+      };
+
+      const leaveRoom = async () => {
+        if (myPlayer && mySeatIdx !== -1) {
+          const currentChips = myPlayer.chips || 0;
+          const bankSnap = await db.ref(`users/${user.uid}/balance`).once('value');
+          const bankBalance = bankSnap.val() || 0;
+          await db.ref(`users/${user.uid}/balance`).set(bankBalance + currentChips);
+          await db.ref(`rooms/${roomCode}/seats/${mySeatIdx}`).remove();
+        }
+        setRoomCode(null);
+        setRoomData(null);
+      };
+
+      const sendChat = async (e) => {
+        e.preventDefault();
+        if (!chatInput.trim()) return;
+        const list = [...(roomData.chat || []), { sender: profile.username, text: chatInput.trim(), time: Date.now() }];
+        await db.ref(`rooms/${roomCode}/chat`).set(list.slice(-25));
+        setChatInput('');
+      };
+
+      const copyCode = () => {
+        navigator.clipboard.writeText(roomCode);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2000);
+      };
+
+      const myLiveHand = myPlayer && myPlayer.cards && myPlayer.cards.length === 2 && (roomData.communityCards || []).length >= 3
+        ? evaluateBestHand([...myPlayer.cards, ...roomData.communityCards])
+        : null;
+
+      const toCallAmount = myPlayer ? Math.max(0, (roomData.currentBet || 0) - (myPlayer.bet || 0)) : 0;
+      const minRaiseTotal = (roomData.currentBet || 0) + (roomData.bigBlind || 20);
+      const maxRaiseTotal = myPlayer ? myPlayer.chips + (myPlayer.bet || 0) : 0;
+
+      const visualPositions = [
+        'bottom-3 left-1/2 -translate-x-1/2',
+        'bottom-14 left-3 sm:left-8',
+        'top-14 left-3 sm:left-8',
+        'top-3 left-1/2 -translate-x-1/2',
+        'top-14 right-3 sm:right-8',
+        'bottom-14 right-3 sm:right-8'
+      ];
+
+      return (
+        <div className="min-h-screen flex flex-col bg-slate-950 text-white">
+          <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-slate-900 border-b border-slate-800">
+            <div className="flex items-center gap-3">
+              <span className="font-casino font-bold text-amber-400 text-lg">ROYAL HOLD'EM</span>
+              <button
+                onClick={copyCode}
+                className="flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-500/30 text-xs font-mono"
+              >
+                <span className="text-slate-400">SALA:</span>
+                <span className="text-amber-300 font-bold text-sm">{roomCode}</span>
+                <span>{copied ? '✅' : '📋'}</span>
+              </button>
+              <span className="hidden sm:inline text-xs text-slate-400">
+                Ciegas {roomData.smallBlind}/{roomData.bigBlind}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-400">
+                Banco: <strong className="text-amber-400">🪙 {profile.balance.toLocaleString()}</strong>
+              </span>
+              <button
+                onClick={leaveRoom}
+                className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-semibold hover:bg-red-500/25 transition"
+              >
+                Cobrar y Salir
+              </button>
+            </div>
+          </header>
+
+          <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
+            <div className="flex-1 relative flex items-center justify-center p-4 sm:p-8 min-h-[520px]">
+              <div className="relative w-full max-w-4xl h-[460px] sm:h-[500px] wood-rail rounded-[140px] sm:rounded-[200px] p-4 sm:p-6">
+                <div className="w-full h-full felt-bg rounded-[125px] sm:rounded-[185px] border-2 border-amber-400/20 relative flex flex-col items-center justify-center">
+                  
+                  <div className="z-10 flex flex-col items-center">
+                    <div className="px-4 py-1 rounded-full bg-black/50 border border-amber-400/30 text-amber-300 font-bold text-sm mb-3">
+                      BOTE: 🪙 {(roomData.pot || 0).toLocaleString()}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 sm:gap-2.5 min-h-[84px] sm:min-h-[96px]">
+                      {(roomData.communityCards || []).map((card, idx) => (
+                        <PlayingCard key={idx} card={card} />
+                      ))}
+                    </div>
+
+                    {roomData.winnerText && (
+                      <div className="mt-3 px-4 py-1.5 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs sm:text-sm shadow-lg animate-pop text-center">
+                        {roomData.winnerText}
+                      </div>
+                    )}
+
+                    {(roomData.stage === 'waiting' || roomData.stage === 'showdown') && (
+                      <div className="mt-3">
+                        {seatIndices.length < 2 ? (
+                          <div className="px-4 py-2 rounded-xl bg-black/60 text-slate-300 text-xs sm:text-sm border border-slate-700">
+                            Esperando a que se una al menos 1 amigo más (Código: <strong className="text-amber-300">{roomCode}</strong>)...
+                          </div>
+                        ) : (
+                          <button
+                            onClick={startNewHand}
+                            className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 text-slate-950 font-extrabold text-sm shadow-xl hover:scale-105 transition"
+                          >
+                            {roomData.stage === 'waiting' ? 'Repartir Primera Mano' : 'Siguiente Mano'}
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {[0, 1, 2, 3, 4, 5].map((offset) => {
+                    const baseSeat = mySeatIdx !== -1 ? mySeatIdx : 0;
+                    const actualSeat = (baseSeat + offset) % 6;
+                    const player = seatsObj[actualSeat];
+                    if (!player) return null;
+
+                    const isTurn = roomData.turnSeat === actualSeat;
+                    const isDealer = roomData.dealerSeat === actualSeat;
+                    const isMe = actualSeat === mySeatIdx;
+                    const showCards = isMe || roomData.stage === 'showdown';
+
+                    return (
+                      <div
+                        key={actualSeat}
+                        className={`absolute ${visualPositions[offset]} z-20 flex flex-col items-center transition-all`}
+                      >
+                        {player.cards && player.cards.length === 2 && !player.folded && (
+                          <div className="flex -space-x-2 mb-1">
+                            <PlayingCard card={player.cards[0]} hidden={!showCards} small={!isMe} />
+                            <PlayingCard card={player.cards[1]} hidden={!showCards} small={!isMe} />
+                          </div>
+                        )}
+
+                        <div
+                          className={`relative px-3 py-1.5 rounded-2xl border backdrop-blur-md min-w-[115px] text-center transition ${
+                            player.folded
+                              ? 'bg-slate-900/60 border-slate-700 opacity-50'
+                              : isTurn
+                              ? 'bg-slate-900/95 border-amber-400 ring-2 ring-amber-400/50 scale-105'
+                              : 'bg-slate-900/85 border-slate-700'
+                          }`}
+                        >
+                          {isDealer && (
+                            <span className="absolute -top-2 -right-2 w-5 h-5 rounded-full bg-white text-slate-950 font-black text-[10px] flex items-center justify-center border border-slate-400 shadow">
+                              D
+                            </span>
+                          )}
+                          <div className="flex items-center justify-center gap-1.5">
+                            <span className="text-base">{player.avatar}</span>
+                            <span className="font-bold text-xs truncate max-w-[80px]">{player.name}</span>
+                          </div>
+                          <div className="text-amber-400 font-bold text-xs">
+                            🪙 {player.chips.toLocaleString()}
+                          </div>
+                          {player.bet > 0 && (
+                            <div className="mt-0.5 text-[10px] bg-emerald-500/20 text-emerald-300 rounded px-1.5 py-0.5 font-semibold">
+                              Apuesta: {player.bet}
+                            </div>
+                          )}
+                          {player.folded && (
+                            <div className="text-[10px] text-red-400 font-bold uppercase">Retirado</div>
+                          )}
+                          {player.allIn && !player.folded && (
+                            <div className="text-[10px] text-amber-300 font-black uppercase">ALL-IN</div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <aside className="w-full lg:w-72 bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col h-48 lg:h-auto">
+              <div className="px-4 py-2.5 border-b border-slate-800 text-xs font-bold uppercase tracking-wider text-slate-400">
+                Chat de la Mesa
+              </div>
+              <div className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+                {(roomData.chat || []).map((msg, i) => (
+                  <div key={i} className={msg.sender === 'Sistema' ? 'text-amber-400/80 italic' : 'text-slate-200'}>
+                    {msg.sender !== 'Sistema' && <strong className="text-emerald-400">{msg.sender}: </strong>}
+                    <span>{msg.text}</span>
+                  </div>
+                ))}
+              </div>
+              <form onSubmit={sendChat} className="p-2 border-t border-slate-800 flex gap-1.5">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  placeholder="Escribe un mensaje..."
+                  className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs"
+                >
+                  Enviar
+                </button>
+              </form>
+            </aside>
+          </div>
+
+          <footer className="bg-slate-900 border-t border-slate-800 px-4 py-3">
+            <div className="max-w-4xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs">
+                {myLiveHand ? (
+                  <span className="px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-bold">
+                    Tu jugada: {myLiveHand.name}
+                  </span>
+                ) : (
+                  <span className="text-slate-400">
+                    {isMyTurn ? '🔥 ¡Es tu turno de actuar!' : 'Esperando jugada...'}
+                  </span>
+                )}
+              </div>
+
+              {isMyTurn ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => handleAction('fold')}
+                    className="px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/50 text-red-300 font-bold text-xs sm:text-sm hover:bg-red-600/30"
+                  >
+                    Retirarse
+                  </button>
+
+                  {toCallAmount === 0 ? (
+                    <button
+                      onClick={() => handleAction('check')}
+                      className="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white font-bold text-xs sm:text-sm"
+                    >
+                      Pasar (Check)
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => handleAction('call')}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs sm:text-sm"
+                    >
+                      Igualar ({Math.min(toCallAmount, myPlayer.chips)})
+                    </button>
+                  )}
+
+                  {maxRaiseTotal >= minRaiseTotal && (
+                    <div className="flex items-center gap-2 bg-slate-950 px-3 py-1.5 rounded-xl border border-slate-700">
+                      <input
+                        type="range"
+                        min={minRaiseTotal}
+                        max={maxRaiseTotal}
+                        step={roomData.smallBlind || 10}
+                        value={raiseValue}
+                        onChange={(e) => setRaiseValue(Number(e.target.value))}
+                        className="w-24 sm:w-32 accent-amber-400"
+                      />
+                      <button
+                        onClick={() => handleAction('raise', raiseValue)}
+                        className="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-extrabold text-xs"
+                      >
+                        Subir a {raiseValue}
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => handleAction('raise', maxRaiseTotal)}
+                    className="px-3 py-2 rounded-xl bg-amber-500/20 border border-amber-400/50 text-amber-300 font-bold text-xs"
+                  >
+                    All-In
+                  </button>
+                </div>
+              ) : (
+                <div className="text-xs text-slate-500">
+                  Los botones de apuesta se activarán cuando te llegue el turno.
+                </div>
+              )}
+            </div>
+          </footer>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
